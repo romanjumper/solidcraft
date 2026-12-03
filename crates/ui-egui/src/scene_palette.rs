@@ -39,6 +39,8 @@ pub(crate) struct BodySlots {
     pub face_capacity: u32,
     pub edge: PaletteIndex,
     pub hidden_edge: PaletteIndex,
+    /// A mesh body's triangle lines: its edge colour, faded.
+    pub triangle_edge: PaletteIndex,
     pub instance: PaletteIndex,
     /// The body's slot in the motion table, which all its own palette entries name (not the face
     /// entries it shares with other copies, [`PaletteArena::shared`]); [`UNMOVED_SLOT`] when the
@@ -185,7 +187,7 @@ impl PaletteArena {
         }
         // A body whose entries are its own gets a motion slot; one that has to share the stand-in
         // (the arena full) gets none, so it is drawn where it was built.
-        let own = self.entries.len() + 4 <= MAX_PALETTE;
+        let own = self.entries.len() + 5 <= MAX_PALETTE;
         let motion = if moves && own && self.motion_slots + 1 < MAX_MOTIONS {
             self.motion_slots += 1;
             self.motion_slots
@@ -195,13 +197,14 @@ impl PaletteArena {
         let body = self.push();
         let edge = self.push();
         let hidden_edge = self.push();
+        let triangle_edge = self.push();
         let instance = self.push();
         if motion != UNMOVED_SLOT {
-            for slot in [body, edge, hidden_edge, instance] {
+            for slot in [body, edge, hidden_edge, triangle_edge, instance] {
                 self.name_motion(slot.0 as usize, 1, motion);
             }
         }
-        BodySlots { body, faces: u32::MAX, face_capacity: 0, edge, hidden_edge, instance, motion }
+        BodySlots { body, faces: u32::MAX, face_capacity: 0, edge, hidden_edge, triangle_edge, instance, motion }
     }
 
     /// The `count` entries from `first` name motion slot `motion`.

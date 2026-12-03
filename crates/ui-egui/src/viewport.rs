@@ -2470,6 +2470,10 @@ struct BodyDraw {
     /// The edge ends that are no vertex ([`solidcraft_engine::doc::ModelBody::running_on`]),
     /// which its vertex markers leave out; none unless markers are drawn.
     running_on: std::sync::Arc<solidcraft_engine::kernel::RunningOn>,
+    /// A mesh body: its triangles' sides are drawn as faint, thin lines wherever edges are
+    /// ([`triangle_sides`]) in `triangle_edge`, so its facets show on the shaded model.
+    triangle_lines: bool,
+    triangle_edge: crate::gpu::PaletteIndex,
 }
 
 impl BodyDraw {
@@ -2495,6 +2499,7 @@ impl BodyDraw {
         )
             .hash(&mut h);
         self.no_edges.hash(&mut h);
+        (self.triangle_lines, self.triangle_edge.0).hash(&mut h);
         // The block holds the slot its box is tested under: another slot is another block.
         self.motion.hash(&mut h);
         h.finish()
@@ -2558,6 +2563,12 @@ impl BodyDraw {
         }
         // A whole lit body's edges are drawn again from these lines; its markers are not edges.
         out.end_edges();
+        // A mesh body's triangles: thinner and fainter than its outlines, and not lit with them.
+        if edges && self.triangle_lines && !self.wire && m.triangles.len() <= TRIANGLE_LINES_MAX {
+            for [a, b] in triangle_sides(m) {
+                out.line(at(a), at(b), self.triangle_edge, TRIANGLE_LINE_PX);
+            }
+        }
         // Vertex markers follow the edges: drawn where they are, faint behind the model where
         // hidden edges are, and not in plain shaded (#7834).
         if edges && markers {
@@ -2570,6 +2581,31 @@ impl BodyDraw {
             }
         }
     }
+}
+
+/// How wide a mesh body's triangle lines are on the screen, in pixels: under the 1.3 px edges.
+const TRIANGLE_LINE_PX: f32 = 0.7;
+
+/// The most triangles a mesh body may have for its triangle lines to be drawn: past that they
+/// fill the body in a solid grey on most views and only cost memory.
+const TRIANGLE_LINES_MAX: usize = 400_000;
+
+/// Each side of `mesh`'s triangles once: a side two triangles share is one line, though the
+/// display mesh gives every triangle corners of its own.
+fn triangle_sides(mesh: &solidcraft_engine::geom::Mesh) -> Vec<[Vec3; 2]> {
+    let key = |p: Vec3| [p.x, p.y, p.z].map(|v| (v + 0.0).to_bits());
+    let mut seen = std::collections::HashSet::with_capacity(mesh.triangles.len() * 2);
+    let mut out = Vec::with_capacity(mesh.triangles.len() * 3 / 2);
+    for t in &mesh.triangles {
+        let [Some(a), Some(b), Some(c)] = t.map(|i| mesh.positions.get(i as usize).copied()) else { continue };
+        for (p, q) in [(a, b), (b, c), (c, a)] {
+            let (kp, kq) = (key(p), key(q));
+            if kp != kq && seen.insert(if kp < kq { (kp, kq) } else { (kq, kp) }) {
+                out.push([p, q]);
+            }
+        }
+    }
+    out
 }
 
 /// How large a vertex marker is on the screen, in pixels: a small dot next to the 1.3 px edges,
@@ -3539,6 +3575,11 @@ fn body_scene(
     // Vertex markers are an option (#7834), off by default.
     let markers = app.preferences.vertex_markers;
     let hidden_col = c4(tk.text.gamma_multiply(0.35));
+    // A mesh body's triangle lines: its edges' colour, half seen through.
+    let triangle_col = {
+        let [r, g, b, _] = edge_col;
+        c4(Color32::from_rgb(r, g, b).gamma_multiply(0.4))
+    };
     // Every shown body, and the ones this scene takes. The arena and the appearance cache
     // keep every shown body, so a scene of some of them (a drag drawn as a layer) leaves the
     // others' slots and looks as they were.
@@ -3643,6 +3684,7 @@ fn body_scene(
         };
         set_palette_color(&mut arena, &mut sc.palette, slots.edge, at_display(if wire { ghost_edge() } else { edge_col }, display));
         set_palette_color(&mut arena, &mut sc.palette, slots.hidden_edge, at_display(hidden_col, display));
+        set_palette_color(&mut arena, &mut sc.palette, slots.triangle_edge, at_display(triangle_col, display));
         if app.preferences.cosmetic_threads
             && thread_budget.available()
             && shaded
@@ -3778,7 +3820,9 @@ fn body_scene(
         };
         // An instance's edges are drawn from its mesh's shared edges where the renderer can (a
         // body with face looks keeps its own: its parts are a look's faces each).
-        let edges_shared = instanced.is_some() && face_looks.is_empty() && instances.edges.is_some();
+        // A mesh body draws its triangle lines with its edges, so it keeps its own.
+        let triangle_lines = b.body.is_mesh();
+        let edges_shared = instanced.is_some() && face_looks.is_empty() && instances.edges.is_some() && !triangle_lines;
         let name = b.name.clone();
         let id = crate::display_lod::body_id(b).0;
         // Drawn from its own triangles or plan, its faces painted or not: in its face slots, which
@@ -3813,6 +3857,8 @@ fn body_scene(
                 wire,
                 no_edges,
                 running_on: running_on.clone(),
+                triangle_lines,
+                triangle_edge: slots.triangle_edge,
             },
             None => BodyDraw {
                 name,
@@ -3835,6 +3881,8 @@ fn body_scene(
                 wire,
                 no_edges,
                 running_on,
+                triangle_lines,
+                triangle_edge: slots.triangle_edge,
             },
         };
         let key = body.key(shaded, edges, hidden_edges, markers);
@@ -17103,6 +17151,8 @@ mod tests {
             wire: false,
             no_edges: false,
             running_on: Default::default(),
+            triangle_lines: false,
+            triangle_edge: crate::gpu::PaletteIndex(3),
         };
         let lines = |d: &BodyDraw| {
             let block = build_block(std::slice::from_ref(d), true, &|d, out| d.build(out, true, true, false, false));
