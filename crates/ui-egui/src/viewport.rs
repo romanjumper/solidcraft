@@ -17118,6 +17118,23 @@ mod tests {
         app
     }
 
+    /// A mesh body's triangle lines: a side two triangles share is drawn once, though the display
+    /// mesh gives each triangle corners of its own, and a side of no length is left out.
+    #[test]
+    fn a_mesh_bodys_triangle_sides_are_each_drawn_once() {
+        let (a, b, c, d) = (Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y);
+        // Two triangles of a square, split at the corners as `TriMesh::to_mesh` does, and a
+        // third with two corners at one point.
+        let mesh = solidcraft_engine::geom::Mesh {
+            positions: vec![a, b, c, a, c, d, a, a, b],
+            triangles: vec![[0, 1, 2], [3, 4, 5], [6, 7, 8]],
+            ..Default::default()
+        };
+        let sides = triangle_sides(&mesh);
+        assert_eq!(sides.len(), 5, "the square's four sides and its diagonal: {sides:?}");
+        assert!(sides.iter().any(|s| *s == [c, a] || *s == [a, c]), "the shared diagonal");
+    }
+
     /// The edges of a part placed many times are simplified once for every copy (in the part's own
     /// frame, then moved), the same lines as simplifying each moved copy: a large assembly copied a
     /// hundred times simplified every copy's edges on the window's thread at each scene build. A
